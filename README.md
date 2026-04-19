@@ -1,200 +1,353 @@
 # Recommendation Training and Serving Platform
 
-End-to-end recommendation platform for training, model registry workflows, and low-latency online serving. The stack includes FastAPI serving endpoints, Spark + Delta Lake data processing, MLflow model tracking and promotion, Prefect orchestration, Redis caching, Kafka ingestion, Prometheus/Grafana observability, Locust load testing, and GitHub Actions CI.
+End-to-end recommendation platform for model training, registry-driven deployment, and low-latency online serving. The project combines FastAPI serving, Spark + Delta Lake data processing, MLflow model tracking, Prefect orchestration, Redis caching, Kafka-based interaction ingestion, Prometheus/Grafana observability, Locust load testing, and GitHub Actions CI.
 
-Recent serving benchmark:
+## Highlights
 
-- P95 latency: 13.39 ms at 136.50 recommendation requests/sec
-- Failure rate: 0.0%
-- Benchmark artifacts: `benchmarks/serving_benchmark_summary.csv`, `benchmarks/serving_benchmark_summary_extra.csv`
+- Online recommendation APIs with health checks, service metrics, model stats, interaction ingestion, and model hot reload.
+- Offline training workflow for SVD and NMF recommenders with MLflow experiment tracking and registry promotion.
+- Spark + Delta Lake data path for reusable interaction tables and training dataset generation.
+- Redis-backed response caching with graceful fallback behavior for local testing.
+- Prometheus metrics and Grafana dashboards for latency, throughput, errors, in-flight requests, and model state.
+- CI and local QA tooling with pytest, Flake8, Bandit, MyPy, Black, isort, and pre-commit.
 
-## Quick Start Guide
+## Benchmark
 
-Run the following commands **exactly in order** (each step has been verified).
+Serving benchmark for the recommendation endpoint:
 
+| Virtual Users | Recommendation Requests | P95 Latency | Avg Latency | Throughput | Failures |
+|---:|---:|---:|---:|---:|---:|
+| 50 | 1,196 | 9.66 ms | 5.87 ms | 19.93 req/s | 0 |
+| 100 | 2,210 | 11.72 ms | 5.69 ms | 36.83 req/s | 0 |
+| 150 | 3,191 | 10.71 ms | 5.51 ms | 53.18 req/s | 0 |
+| 200 | 4,057 | 10.70 ms | 5.14 ms | 67.62 req/s | 0 |
+| 300 | 6,428 | 19.43 ms | 7.17 ms | 107.13 req/s | 0 |
+| 400 | 8,190 | 13.39 ms | 4.90 ms | 136.50 req/s | 0 |
 
-## Phase 1: Orchestration with Prefect
+Summary: P95 latency stayed below 20 ms at 136.50 recommendation requests/sec with 0% failures in the local serving benchmark.
 
-### Steps:
+Benchmark artifacts:
 
-1. **Start every service**
+- `benchmarks/serving_benchmark_summary.csv`
+- `benchmarks/serving_benchmark_summary_extra.csv`
 
-    ```bash
-    # 1. Start every service
-    docker-compose up -d
-    ```
+## Architecture
 
-2. **Fetch the spark-master container ID**
-
-    ```bash
-    # 2. Fetch the spark-master container ID
-    CONTAINER=$(docker-compose ps -q spark-master)
-    ```
-
-3. **Install the base dependencies inside the container**
-
-    ```bash
-    # 3. Install the base dependencies inside the container
-    docker exec -it $CONTAINER pip install \
-        prefect \
-        mlflow \
-        structlog \
-        pandas \
-        scikit-learn \
-        pyyaml \
-        delta-spark==2.4.0 \
-        kafka-python==2.0.2
-    ```
-
-4. **Install Prefect 2.x (<3.0 is required)**
-
-    ```bash
-    # 4. Install Prefect 2.x (<3.0 is required)
-    docker exec -it $CONTAINER pip install "prefect>=2.0.0,<3.0.0"
-    ```
-
-5. **Initialize the Delta Lake tables**
-
-    ```bash
-    # 5. Initialize the Delta Lake tables (create the required tables in MinIO)
-    docker exec -w /app -it $CONTAINER python src/init_delta_tables.py
-    ```
-
-6. **Run the model retraining flow (critical step)**
-
-    ```bash
-    # 6. Run the model retraining flow (critical step)
-    docker exec \
-      -e PREFECT_HOME=/tmp/.prefect \
-      -e MLFLOW_TRACKING_URI=http://mlflow:5000 \
-      -e PREFECT_API_URL=http://prefect:4200/api \
-      -w /app \
-      -it $CONTAINER python -m src.pipelines.retraining_flow
-    ```
-
-### Expected Results
-
-- Prefect UI (http://localhost:4200) shows the flow run in green (success)
-- MLflow UI (http://localhost:5000) -> Models page lists `Recommendation_SVD` with the latest version promoted to `Production`
-
-
-## Phase 2: Model Registry & Quality Gates
-
-### Steps:
-
-```bash
-# 7. Exercise the model hot-reload API (confirm the Production model is loaded by the service)
-docker exec -w /app -it $CONTAINER python -c \
-  "import requests; print(requests.post('http://localhost:8000/admin/reload-models').json())"
+```mermaid
+flowchart LR
+    Client[Client] --> API[FastAPI Serving API]
+    API --> Cache[Redis Cache]
+    API --> Engine[Recommendation Engine]
+    API --> Metrics[Prometheus Metrics]
+    Engine --> Registry[MLflow Model Registry]
+    Engine --> Delta[Delta Lake Tables]
+    Interactions[User Interactions] --> Kafka[Kafka]
+    Kafka --> Spark[Spark Processing]
+    Spark --> Delta
+    Delta --> Training[Model Training]
+    Training --> MLflow[MLflow Tracking]
+    MLflow --> Registry
+    Prefect[Prefect Flow] --> Training
+    Prometheus[Prometheus] --> Grafana[Grafana Dashboard]
+    Metrics --> Prometheus
 ```
 
-Expected response (example):
+## Tech Stack
 
-```json
-{
-  "status": "success",
-  "message": "Models reloaded from Production",
-  "current_state": {
-    "Recommendation_SVD": {
-      "version": "1",
-      "stage": "Production",
-      "loaded_at": "2025-12-04T08:88:88.888888"
-    }
-  }
-}
+| Layer | Tools |
+|---|---|
+| API Serving | FastAPI, Uvicorn, Pydantic |
+| Recommendation Models | scikit-learn SVD/NMF, NumPy, pandas |
+| Data Processing | Spark, Delta Lake |
+| Streaming | Kafka, Zookeeper |
+| Model Operations | MLflow Tracking, MLflow Model Registry, Prefect |
+| Storage and Cache | PostgreSQL, Redis |
+| Observability | Prometheus, Grafana, structlog |
+| Testing and QA | pytest, Locust, Flake8, Bandit, MyPy, Black, isort, pre-commit |
+| Deployment | Docker Compose, Dockerfile, Kubernetes manifests, GitHub Actions |
+
+## Repository Structure
+
+```text
+.
+|-- config/                  # Runtime configuration
+|-- data/                    # Sample item and interaction datasets
+|-- docker/                  # API Dockerfile
+|-- k8s/                     # Kubernetes deployment manifests
+|-- monitoring/              # Prometheus and Grafana configuration
+|-- scripts/                 # Setup utilities
+|-- src/
+|   |-- api/                 # FastAPI application
+|   |-- experiments/         # A/B testing utilities
+|   |-- models/              # Recommendation engine and training code
+|   |-- pipelines/           # Prefect retraining flow and tasks
+|   |-- streaming/           # Kafka and feature processing components
+|   `-- utils/               # Cache, metrics, and Prometheus helpers
+|-- tests/
+|   |-- unit/                # Unit tests
+|   `-- locustfile.py        # Load testing scenario
+|-- docker-compose.yml
+|-- Makefile
+`-- README.md
 ```
 
+## Quick Start
 
-## Phase 3: Quality Assurance & Automation
+### Prerequisites
 
-**Install all dev tooling:**
+- Python 3.9+
+- Docker and Docker Compose
+- Java runtime for Spark-based workflows
+- `make` for local automation
+
+### Install Development Tools
 
 ```bash
 make install-dev
-```
-
-Automatically creates a virtualenv, installs every tool, and configures the Git hooks.
-
-**Activate the virtual environment:**
-
-```bash
 source venv_py313/bin/activate
 ```
 
-**Code quality checks (for daily work):**
+### Run Unit Tests
 
 ```bash
-make ci              # lint + type-check
-make format          # format code with Black + isort
-make lint            # run Flake8 + Bandit
-make type-check      # run MyPy
-make pre-commit      # execute every pre-commit hook
+pytest tests/unit -q
 ```
 
-**Load testing:**
+Expected result:
 
-```bash
-make load-test              # start the Locust UI (http://localhost:8089)
-make load-test-headless     # headless run (5 min, 100 users)
+```text
+52 passed
 ```
 
-**Unit tests (requires the full dependency stack):**
+### Start Infrastructure
 
 ```bash
-make ci-test         # CI workflow + unit tests
-make test            # unit tests only
-make test-smoke      # smoke tests
+docker compose up -d
 ```
 
-**Locust Monitoring:**
+This starts the local infrastructure stack:
 
-Under a high load of 500, our system maintains a P95 latency of under 6 milliseconds, which ensures a smooth experience for our users.
+- Kafka and Zookeeper
+- PostgreSQL
+- Redis
+- MLflow
+- Prefect
+- Spark master and worker
+- Prometheus
+- Grafana
 
-![Locust Monitoring](./images/Locust.jpg)
+Useful local URLs:
 
-**Grafana Dashboard Monitoring:**
+| Service | URL |
+|---|---|
+| MLflow | `http://localhost:5000` |
+| Prefect | `http://localhost:4200` |
+| Spark UI | `http://localhost:8080` |
+| Prometheus | `http://localhost:9090` |
+| Grafana | `http://localhost:3000` |
 
-Including API Error Rate (%), In-flight Requests, API Latency (p95), API Throughput (Requests Per Second)
+### Start the API
 
-![Grafana Monitoring](images/Grafana.jpg)
+Run the serving API after the infrastructure stack is available:
 
-
-## Phase 3's Tooling
-
-| Tool | Purpose | Config File |
-|------|---------|-------------|
-| Black | Code formatting | pyproject.toml |
-| isort | Import sorting | pyproject.toml |
-| Flake8 | Code linting | .flake8 |
-| MyPy | Static type checking | pyproject.toml |
-| Bandit | Security scanning | pyproject.toml |
-| pytest | Unit testing | pyproject.toml |
-| pre-commit | Git hooks | .pre-commit-config.yaml |
-| Locust | Load testing | tests/locustfile.py |
-
-
-## Phase 4: CI/CD Pipeline
-
-In this phase, the entire MLOps stack becomes fully automated through GitHub Actions, achieving zero-touch testing and deployment.
-
-### Steps: 
-
-1. Add or update locally inside the project:
-   
 ```bash
+uvicorn src.api.recommendation_api:app --host 0.0.0.0 --port 8000
+```
+
+Verify the service:
+
+```bash
+curl http://localhost:8000/health
+```
+
+## API
+
+The API is implemented in `src/api/recommendation_api.py`.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/health` | Service health and loaded model status |
+| `GET` | `/metrics` | Prometheus metrics |
+| `POST` | `/recommendations` | Generate recommendations for a user |
+| `GET` | `/users/{user_id}/recommendations` | Generate recommendations with query parameters |
+| `POST` | `/interactions` | Record a user-item interaction |
+| `GET` | `/stats` | Model and system statistics |
+| `POST` | `/models/retrain` | Trigger model retraining hook |
+| `POST` | `/admin/reload-models` | Reload production models from MLflow |
+
+Example recommendation request:
+
+```bash
+curl -X POST http://localhost:8000/recommendations \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user_id": 123,
+    "num_recommendations": 10,
+    "exclude_seen": true,
+    "algorithm": "hybrid"
+  }'
+```
+
+Example response:
+
+```json
+{
+  "user_id": 123,
+  "recommendations": [
+    {
+      "item_id": 1,
+      "score": 0.94,
+      "algorithm": "hybrid"
+    }
+  ],
+  "algorithm_used": "hybrid",
+  "response_time_ms": 5.2,
+  "cache_hit": false
+}
+```
+
+## Training and Model Registry
+
+The retraining workflow is implemented with Prefect in `src/pipelines/retraining_flow.py`.
+
+Pipeline steps:
+
+1. Load user-item interaction data from Delta Lake.
+2. Train SVD and NMF recommendation models.
+3. Evaluate model metrics.
+4. Register the best model in MLflow.
+5. Promote the model to `Production` when it passes the quality gate.
+6. Reload the serving API from the production registry stage.
+
+Run the flow from the Spark container:
+
+```bash
+CONTAINER=$(docker compose ps -q spark-master)
+
+docker exec -w /app -it "$CONTAINER" python src/init_delta_tables.py
+
+docker exec \
+  -e PREFECT_HOME=/tmp/.prefect \
+  -e MLFLOW_TRACKING_URI=http://mlflow:5000 \
+  -e PREFECT_API_URL=http://prefect:4200/api \
+  -w /app \
+  -it "$CONTAINER" python -m src.pipelines.retraining_flow
+```
+
+Reload production models through the API:
+
+```bash
+curl -X POST http://localhost:8000/admin/reload-models
+```
+
+## Observability
+
+Prometheus metrics are exposed from the serving API at:
+
+```text
+GET /metrics
+```
+
+The Grafana dashboard tracks:
+
+- API latency, including P95
+- API throughput
+- Error rate
+- In-flight requests
+- Recommendation batch size
+- Loaded model count
+
+Grafana dashboard preview:
+
+![Grafana dashboard](images/Grafana.jpg)
+
+Locust load test preview:
+
+![Locust load test](images/Locust.jpg)
+
+## Load Testing
+
+The Locust scenario in `tests/locustfile.py` simulates recommendation requests and health checks.
+
+Run the Locust UI:
+
+```bash
+make load-test
+```
+
+Run a headless load test:
+
+```bash
+make load-test-headless
+```
+
+Manual example:
+
+```bash
+locust -f tests/locustfile.py \
+  --host http://localhost:8000 \
+  --headless \
+  --users 100 \
+  --spawn-rate 10 \
+  --run-time 5m \
+  --csv benchmarks/locust_rec
+```
+
+## Development
+
+Common commands:
+
+```bash
+make format          # Format with Black and isort
+make lint            # Run Flake8 and Bandit
+make type-check      # Run MyPy
+make test-unit       # Run unit tests
+make pre-commit      # Run all pre-commit hooks
+```
+
+Run the full local CI checks:
+
+```bash
+make ci
+```
+
+## CI/CD
+
+GitHub Actions workflow:
+
+```text
 .github/workflows/ci-cd.yml
 ```
 
-2. Commit your changes
- 
-```bash
-git add .
-git commit -m "feat: update recommendation engine"
+The pipeline runs unit tests and lint checks on pull requests and pushes to `main`. The CD job builds and pushes the API Docker image when DockerHub credentials are configured in repository secrets:
+
+- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_TOKEN`
+
+## Configuration
+
+Main configuration file:
+
+```text
+config/config.yaml
 ```
 
-3. Push to GitHub and this automatically triggers the full CI/CD workflow:
+Key settings include:
 
-```bash
-git push origin main
-```
+- model hyperparameters for SVD, NMF, and collaborative filtering
+- Kafka topics and Spark settings
+- Redis cache TTL
+- MLflow tracking URI and experiment name
+- evaluation metrics and quality gates
+- Prometheus and logging settings
 
+## Project Status
+
+This repository is designed as a portfolio-grade MLOps project for recommendation training and serving. The core serving, training, registry, monitoring, testing, and deployment scaffolding is implemented, with sample datasets and local infrastructure for reproducible development.
+
+Planned improvements:
+
+- Add integration tests for Docker Compose workflows.
+- Replace demo fallback recommendation scoring with full matrix-factorization inference.
+- Add an API container to `docker-compose.yml` for one-command full-stack serving.
+- Add production secrets management for Kubernetes deployments.

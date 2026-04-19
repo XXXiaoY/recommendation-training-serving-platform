@@ -1,0 +1,45 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+.venv/
+.env
+*.log
+.DS_Store
+.pytest_cache/
+htmlcov/
+.coverage
+*.egg-info/
+build/
+dist/
+.idea/
+.vscode/
+*.swp
+*.swo
+/tmp/
+/data/raw/
+/models/artifacts/
+
+# --- Additional ignore entries ---
+
+# MLflow artifacts (avoid uploading large model files)
+mlflow_artifacts/
+mlruns/
+
+# Files generated when running Spark locally
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints
+
+# Common model files (if they appear outside dedicated folders)
+*.pkl
+*.joblib
+*.model
+
+# Extra macOS metadata files to ignore
+._*
